@@ -169,7 +169,9 @@ VERSION = "1.4.0"
 # SslProtocols / SecurityProtocolType pins of TLS 1.0/1.1 are now reported.
 # v54: CRY004 now checks C# files (issue #697), so previously silent
 # hardcoded SymmetricAlgorithm.IV assignments are now reported.
-CACHE_VERSION = 54
+# v55: SEC001/SEC002 detect numbered credential names (issue #769).
+# Rescan old caches so newly covered names cannot replay a clean result.
+CACHE_VERSION = 55
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -4052,11 +4054,11 @@ def _rb_secret_value_ok(pattern, line):
 # `key: "..."`, `:key => "..."`, `"key" => "..."` and `config[:key] = "..."`.
 _RB_SEC001 = (
     r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
-    r"access[_-]?token|secret[_-]?key|client[_-]?secret)['\"]?\]?\s*"
+    r"access[_-]?token|secret[_-]?token|secret[_-]?key|client[_-]?secret)(?:_?\d+)?['\"]?\]?\s*"
     r"(?:=>|\|\|=|=|:)\s*['\"]([^'\"\s]{12,})['\"]")
 
 _RB_SEC002 = (
-    r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])['\"]?\]?\s*"  # loophalt: skip=SEC005
+    r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_?\d+)?(?![A-Za-z])['\"]?\]?\s*"  # loophalt: skip=SEC005
     r"(?:=>|\|\|=|=|:)\s*['\"]([^'\"\s]{4,})['\"]")
 
 
@@ -4068,29 +4070,29 @@ def rule_SEC001(ctx):
     """Hardcoded API key / token / secret."""
     pats = {
         "js": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
-               r"access[_-]?token|secret[_-]?key|client[_-]?secret)\s*[:=]\s*"
+               r"access[_-]?token|secret[_-]?token|secret[_-]?key|client[_-]?secret)(?:_?\d+)?\s*[:=]\s*"
                r"['\"]([^'\"\s]{12,})['\"]"],
         "py": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
-               r"access[_-]?token|secret[_-]?key|client[_-]?secret)\s*=\s*"
+               r"access[_-]?token|secret[_-]?token|secret[_-]?key|client[_-]?secret)(?:_?\d+)?\s*=\s*"
                r"['\"]([^'\"\s]{12,})['\"]"],
         "go": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
-               r"access[_-]?token|secret[_-]?key|client[_-]?secret)\s*[:=]\s*"
+               r"access[_-]?token|secret[_-]?token|secret[_-]?key|client[_-]?secret)(?:_?\d+)?\s*[:=]\s*"
                r"\"([^\"]{12,})\""],
         "php": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
-                r"access[_-]?token|secret[_-]?key|client[_-]?secret)\s*=>?\s*"
+                r"access[_-]?token|secret[_-]?token|secret[_-]?key|client[_-]?secret)(?:_?\d+)?\s*=>?\s*"
                 r"['\"]([^'\"\s]{12,})['\"]"],
         "cs": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
-               r"access[_-]?token|secret[_-]?key|client[_-]?secret)\s*[:=]\s*"
+               r"access[_-]?token|secret[_-]?token|secret[_-]?key|client[_-]?secret)(?:_?\d+)?\s*[:=]\s*"
                r"\"([^\"]{12,})\""],
         "rs": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
-               r"access[_-]?token|secret[_-]?key|client[_-]?secret)\s*(?::[^=]+)?=\s*"
+               r"access[_-]?token|secret[_-]?token|secret[_-]?key|client[_-]?secret)(?:_?\d+)?\s*(?::[^=]+)?=\s*"
                r"\"([^\"]{12,})\""],
         "rb": [_RB_SEC001],
         # IaC (issue #485): HCL `key = "value"`, YAML `key: value` (quotes
         # optional), Dockerfile `ENV KEY=value` / `ARG KEY=value`.
-        "tf": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|access[_-]?token|secret[_-]?key|client[_-]?secret)\s*=\s*\"([^\"\s]{12,})\""],
-        "yaml": [r"(?i)^\s*(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|access[_-]?token|secret[_-]?key|client[_-]?secret)\s*:\s*['\"]?([^'\"\s]{12,})['\"]?\s*$"],
-        "docker": [r"(?i)(?<![A-Za-z0-9])(API[_-]?KEY|API[_-]?SECRET|AUTH[_-]?TOKEN|ACCESS[_-]?TOKEN|SECRET[_-]?KEY|CLIENT[_-]?SECRET)\s*[=\s]\s*['\"]?([^'\"\s]{12,})['\"]?"],
+        "tf": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|access[_-]?token|secret[_-]?token|secret[_-]?key|client[_-]?secret)(?:_?\d+)?\s*=\s*\"([^\"\s]{12,})\""],
+        "yaml": [r"(?i)^\s*(?:[A-Za-z0-9_]*_)?(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|access[_-]?token|secret[_-]?token|secret[_-]?key|client[_-]?secret)(?:_?\d+)?\s*:\s*['\"]?([^'\"\s]{12,})['\"]?\s*$"],
+        "docker": [r"(?i)(?<![A-Za-z0-9])(API[_-]?KEY|API[_-]?SECRET|AUTH[_-]?TOKEN|ACCESS[_-]?TOKEN|SECRET[_-]?TOKEN|SECRET[_-]?KEY|CLIENT[_-]?SECRET)(?:_?\d+)?\s*[=\s]\s*['\"]?([^'\"\s]{12,})['\"]?"],
     }
 
     def exclude(line):
@@ -4127,17 +4129,17 @@ def rule_SEC001(ctx):
 def rule_SEC002(ctx):
     """Hardcoded password."""
     pats = {
-        "js": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*[:=]\s*['\"]([^'\"\s]{4,})['\"]"],
-        "py": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*=\s*['\"]([^'\"\s]{4,})['\"]"],
-        "go": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*[:=]\s*\"([^\"]{4,})\""],
-        "php": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*=>?\s*['\"]([^'\"\s]{4,})['\"]"],
-        "cs": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*[:=]\s*\"([^\"]{4,})\""],
-        "rs": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*(?::[^=]+)?=\s*\"([^\"]{4,})\""],
+        "js": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_?\d+)?(?![A-Za-z])\s*[:=]\s*['\"]([^'\"\s]{4,})['\"]"],
+        "py": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_?\d+)?(?![A-Za-z])\s*=\s*['\"]([^'\"\s]{4,})['\"]"],
+        "go": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_?\d+)?(?![A-Za-z])\s*[:=]\s*\"([^\"]{4,})\""],
+        "php": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_?\d+)?(?![A-Za-z])\s*=>?\s*['\"]([^'\"\s]{4,})['\"]"],
+        "cs": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_?\d+)?(?![A-Za-z])\s*[:=]\s*\"([^\"]{4,})\""],
+        "rs": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_?\d+)?(?![A-Za-z])\s*(?::[^=]+)?=\s*\"([^\"]{4,})\""],
         "rb": [_RB_SEC002],
         # IaC (issue #485): the same three assignment shapes as SEC001.
-        "tf": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*=\s*\"([^\"\s]{4,})\""],
-        "yaml": [r"(?i)^\s*(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*:\s*['\"]?([^'\"\s]{4,})['\"]?\s*$"],
-        "docker": [r"(?i)(?<![A-Za-z0-9])(PASSW(or)?D|PASSWD|PWD)(?![A-Za-z])\s*[=\s]\s*['\"]?([^'\"\s]{4,})['\"]?"],
+        "tf": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_?\d+)?(?![A-Za-z])\s*=\s*\"([^\"\s]{4,})\""],
+        "yaml": [r"(?i)^\s*(?:[A-Za-z0-9_]*_)?(passw(or)?d|passwd|pwd)(?:_?\d+)?(?![A-Za-z])\s*:\s*['\"]?([^'\"\s]{4,})['\"]?\s*$"],
+        "docker": [r"(?i)(?<![A-Za-z0-9])(PASSW(or)?D|PASSWD|PWD)(?:_?\d+)?(?![A-Za-z])\s*[=\s]\s*['\"]?([^'\"\s]{4,})['\"]?"],
     }
 
     def exclude(line):

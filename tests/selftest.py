@@ -316,6 +316,7 @@ def validate_sarif(sarif, testcase):
 # rule -> fixtures that must trigger it (subset assertion: each listed rule
 # must appear at least once in the fixture's findings)
 EXPECTED = {
+    "py_numbered_vuln.py": {"SEC001", "SEC002"},
     "js_vuln.js": {"SEC006", "EXC001", "SEC001", "SEC002", "SEC005", "SQLI001", "AUTH001", "XSS001", "XSS002", "XSS003", "CRY004",
                    "CMD001", "EVAL001", "EVAL002", "JWT001", "CORS001", "TLS001",
                    "ERR001", "RAND001", "SSRF001",
@@ -384,7 +385,7 @@ EXPECTED = {
 # Same rules must fire for the alternate extensions as for their .php counterpart.
 EXPECTED["php_vuln.phtml"] = EXPECTED["php_vuln.php"]
 
-CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_clean.py", "go_clean.go",
+CLEAN = ["py_numbered_clean.py", "js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_clean.py", "go_clean.go",
          "php_clean.php", "all_clean.js", "v2_clean.js", "v2_clean.py",
          "v2_clean.php", "v2_clean.go", "mktemp_clean.py",
          "go_text_template_clean.go", "ruby_clean.rb", "ruby_clean.erb",
@@ -10841,8 +10842,8 @@ class TestCache(unittest.TestCase):
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 54,
-                         "CACHE_VERSION must be 54 after the CRY004 C# "
+        self.assertEqual(loophalt.CACHE_VERSION, 55,
+                         "CACHE_VERSION must be 55 after numbered credential coverage (issue #769) and the CRY004 C# "
                          "port (issue #697) landed on top of the TLS002 C# "
                          "port (issue #701) landed on top of the LOG001 C# port "
                          "(issue #590) landed on top of the CRY007 Rust "
@@ -14854,6 +14855,73 @@ class TestXxe001Cs(unittest.TestCase):
             "// doc.LoadXml(userXml);\n"
         )
         self.assertEqual(self._scan_cs(clean), [])
+
+
+class TestNumberedSecrets(unittest.TestCase):
+    FORMS = {
+        "js": ("sample.js", 'const {name} = "{value}";'),
+        "py": ("sample.py", '{name} = "{value}"'),
+        "go": ("sample.go", 'var {name} = "{value}"'),
+        "php": ("sample.php", '${name} = "{value}";'),
+        "cs": ("sample.cs", 'string {name} = "{value}";'),
+        "rs": ("sample.rs", 'let {name}: &str = "{value}";'),
+        "rb": ("sample.rb", '{name} = "{value}"'),
+        "tf": ("sample.tf", '{name} = "{value}"'),
+        "yaml": ("sample.yaml", '{name}: "{value}"'),
+        "docker": ("Dockerfile", 'ENV {name}="{value}"'),
+    }
+
+    def check_names(self, names, expected, value):
+        for lang, (filename, template) in self.FORMS.items():
+            with self.subTest(lang=lang):
+                with tempfile.TemporaryDirectory() as directory:
+                    path = os.path.join(directory, filename)
+                    source = "\n".join(template.format(name=name, value=value) for name in names) + "\n"
+                    with open(path, "w", encoding="utf-8") as fh:
+                        fh.write(source)
+                    _, findings = scan(path)
+                hits = {f["line"] for f in findings if f["rule_id"] == expected}
+                self.assertEqual(hits, set(range(1, len(names) + 1)))
+
+    def test_numbered_passwords_in_every_supported_language(self):
+        self.check_names(["password2", "password_2", "my_password2", "passwd1", "pwd2"],
+                         "SEC002", "hunter2secret")
+
+    def test_numbered_tokens_in_every_supported_language(self):
+        self.check_names(["api_key2", "api_key_2", "access_token1", "secret_token2"],
+                         "SEC001", "xK7mN2pQ9rT4vW8yZ1aB3cD5eF6gH0j")
+
+    def test_non_numeric_suffixes_and_placeholders_stay_silent(self):
+        for lang, (filename, template) in self.FORMS.items():
+            with self.subTest(lang=lang):
+                samples = [(name, "hunter2secret") for name in
+                           ("password_hash", "passwordHash", "password2extra", "password__2")]
+                samples += [("api_keys", "xK7mN2pQ9rT4vW8yZ1aB3cD5eF6gH0j"),
+                            ("api_key_2hash", "xK7mN2pQ9rT4vW8yZ1aB3cD5eF6gH0j"),
+                            ("password2", "changeme"), ("api_key_2", "AAAAAAAAAAAAAAAAAAAAAAAA")]
+                with tempfile.TemporaryDirectory() as directory:
+                    path = os.path.join(directory, filename)
+                    with open(path, "w", encoding="utf-8") as fh:
+                        fh.write("\n".join(template.format(name=n, value=v) for n, v in samples) + "\n")
+                    _, findings = scan(path)
+                self.assertFalse([f for f in findings if f["rule_id"] in ("SEC001", "SEC002")])
+
+    def test_old_cache_is_rescanned_for_numbered_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, cache = os.path.join(directory, "sample.py"), os.path.join(directory, "cache.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write('password2 = "hunter2secret"\n')
+            scan_json(path, "--cache", cache)
+            with open(cache, encoding="utf-8") as fh:
+                stored = json.load(fh)
+            stored["cache_version"] = 54
+            for entry in stored["entries"].values():
+                entry["findings"] = []
+            with open(cache, "w", encoding="utf-8") as fh:
+                json.dump(stored, fh)
+            _, report = scan_json(path, "--cache", cache)
+            self.assertEqual(report["summary"]["cached"], 0)
+            self.assertIn("SEC002", rule_ids(report["findings"]))
 
 
 if __name__ == "__main__":
